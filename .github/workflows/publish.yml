@@ -1,0 +1,50 @@
+# Publishes to npm with provenance when a GitHub Release is published (tag v<version>).
+#
+# One-time setup on npmjs.com, after the package exists:
+#   npmjs.com -> maytapi -> Settings -> Trusted publishing -> GitHub Actions
+#   owner: maytapi-com, repository: maytapi-node, workflow: publish.yml, environment: npm
+# With trusted publishing no token is stored in the repository. For the very first
+# release (before the package exists on npm) add an automation token as the NPM_TOKEN
+# secret of the "npm" environment, and delete it once trusted publishing is set up.
+name: Publish to npm
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/maytapi
+    permissions:
+      contents: read
+      id-token: write # OIDC: trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@11
+      - name: Check tag matches package version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($VERSION)"; exit 1
+          fi
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run smoke
+      - name: Publish
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
